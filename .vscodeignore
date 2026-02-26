@@ -1,0 +1,23 @@
+# Source code (só dist/ vai)
+src/
+**/*.ts
+**/*.tsx
+
+# Node modules e build tools
+node_modules/
+*.log
+.eslintcache
+.nyc_output
+coverage/
+
+# Git e IDE
+.git
+.vscode-test
+.vscode/
+*.code-workspace
+
+# Configurações locais
+tsconfig.json
+jsconfig.json
+eslint.config.js
+esbuild.*

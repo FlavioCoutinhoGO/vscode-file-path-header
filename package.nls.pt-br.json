@@ -1,0 +1,8 @@
+{
+  "extension.displayName": "File Path Header",
+  "extension.description": "Adicione automaticamente cabeçalhos com o caminho relativo do arquivo no topo do código no Visual Studio Code. Esta extensão melhora seu fluxo de trabalho, especialmente ao usar modelos de linguagem (LLMs) como ChatGPT, Claude e outros assistentes de IA para escrever e manter código.",
+  "command.addRelativePathComment.title": "Adicionar Comentário com Caminho Relativo",
+  "configuration.title": "File Path Header",
+  "configuration.includePaths.description": "Lista de caminhos para incluir cabeçalhos de caminho de arquivo. Os caminhos são relativos à raiz do workspace.",
+  "configuration.pathSeparator.description": "Separador de caminho usado nos cabeçalhos: auto (padrão do sistema), forward (/) ou backward (\\)."
+}
