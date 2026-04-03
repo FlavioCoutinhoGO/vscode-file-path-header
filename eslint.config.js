@@ -5,18 +5,44 @@ import parser from '@typescript-eslint/parser';
 export default [
   eslint.configs.recommended,
   {
-    ignores: ['eslint.config.js'], // Ignore the ESLint configuration file itself
+    // Keep `npx eslint .` fast by skipping large/generated folders.
+    ignores: [
+      'node_modules/**',
+      '.git/**',
+      '.vscode-test/**',
+      '.vscode/**',
+      'dist/**',
+      'out/**',
+      'coverage/**'
+    ]
+  },
+  {
+    files: ['esbuild.js', 'scripts/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: {
+        console: 'readonly',
+        process: 'readonly'
+      }
+    },
+    rules: {
+      'no-undef': 'off'
+    }
+  },
+  {
+    ignores: ['eslint.config.js'],
     plugins: {
       '@typescript-eslint': tseslint
     },
-    files: ['**/*.{ts,js}'],
+    files: ['src/**/*.{ts,js}', 'test/**/*.{ts,js}'],
     languageOptions: {
       parser: parser,
       parserOptions: {
         ecmaFeatures: { jsx: true },
         ecmaVersion: 'latest',
         sourceType: 'module',
-        project: './tsconfig.json'
+        project: ['./tsconfig.json', './test/tsconfig.json']
       }
     },
     rules: {

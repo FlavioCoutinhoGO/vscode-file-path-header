@@ -3,7 +3,7 @@
   "name": "file-path-header",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "engines": {
     "vscode": "^1.91.0"
   },
@@ -46,6 +46,10 @@
       {
         "command": "filePathHeader.addRelativePathComment",
         "title": "%command.addRelativePathComment.title%"
+      },
+      {
+        "command": "filePathHeader.updateAllRelativePathComments",
+        "title": "%command.updateAllRelativePathComments.title%"
       }
     ],
     "configuration": {
@@ -70,6 +74,29 @@
             "backward"
           ],
           "description": "%configuration.pathSeparator.description%"
+        },
+        "filePathHeader.position": {
+          "type": "string",
+          "default": "header",
+          "enum": [
+            "header",
+            "footer"
+          ],
+          "description": "%configuration.position.description%"
+        },
+        "filePathHeader.headerTemplate": {
+          "type": "string",
+          "default": "{path}",
+          "description": "%configuration.headerTemplate.description%"
+        },
+        "filePathHeader.applyMode": {
+          "type": "string",
+          "default": "all",
+          "enum": [
+            "all",
+            "missingOnly"
+          ],
+          "description": "%configuration.applyMode.description%"
         }
       }
     }
@@ -81,14 +108,20 @@
     "watch:esbuild": "node esbuild.js --watch",
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
     "package": "npm run check-types && npm run lint && node esbuild.js --production",
-    "compile-tests": "tsc -p . --outDir out",
-    "watch-tests": "tsc -p . -w --outDir out",
-    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "compile-tests": "tsc -p test/tsconfig.json",
+    "watch-tests": "tsc -p test/tsconfig.json -w",
+    "pretest": "npm run pretest:unit",
+    "pretest:unit": "npm run compile-tests && npm run lint",
+    "pretest:integration": "npm run compile-tests && npm run compile && npm run lint",
     "check-types": "tsc --noEmit",
-    "lint": "eslint src --ext ts",
-    "test": "vscode-test",
+    "lint": "eslint src test --ext ts",
+    "test": "npm run test:unit",
+    "test:unit": "mocha --ui tdd \"out/test/unit/**/*.test.js\"",
+    "test:integration": "node ./out/test/runTest.js",
+    "test:force": "node scripts/test-force.mjs",
     "publish:marketplaces": "node scripts/publish-marketplaces.mjs",
-    "release:publish": "npm ci && npm run package && npm run publish:marketplaces"
+    "release:publish": "npm ci && npm run package && npm run publish:marketplaces",
+    "letsgo": "npm install && npm run compile && npm run compile-tests && npm run test:unit && start npm run test:integration && start npm run test:force && npm run package && vsce package"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.7",
@@ -96,10 +129,12 @@
     "@types/vscode": "^1.91.0",
     "@typescript-eslint/eslint-plugin": "^8.56.0",
     "@typescript-eslint/parser": "^8.56.0",
-    "@vscode/test-cli": "^0.0.9",
-    "@vscode/test-electron": "^2.4.0",
+    "@vscode/test-cli": "^0.0.12",
+    "@vscode/test-electron": "^2.5.2",
     "esbuild": "^0.21.5",
     "eslint": "^9.13.0",
+    "fast-glob": "^3.3.3",
+    "mocha": "^10.7.3",
     "npm-run-all": "^4.1.5",
     "typescript": "^5.4.5"
   }

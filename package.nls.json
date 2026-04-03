@@ -2,7 +2,11 @@
   "extension.displayName": "File Path Header",
   "extension.description": "Effortlessly add relative file path headers to the top of your code files with the File Path Header extension for Visual Studio Code. This extension is designed to enhance your workflow, especially when leveraging large language models (LLMs) such as ChatGPT, Claude, and other AI assistants to write and manage your code.",
   "command.addRelativePathComment.title": "Add Relative Path Comment",
+  "command.updateAllRelativePathComments.title": "Update All Relative Path Comments",
   "configuration.title": "File Path Header",
   "configuration.includePaths.description": "Array of paths to include for file path headers. Paths are relative to the workspace root.",
-  "configuration.pathSeparator.description": "Path separator to use in headers: auto (system default), forward (/), or backward (\\)."
+  "configuration.pathSeparator.description": "Path separator to use in headers: auto (system default), forward (/), or backward (\\).",
+  "configuration.position.description": "Where to place the generated file path comment: header (top of file) or footer (bottom of file). Existing comment is moved when this option changes.",
+  "configuration.headerTemplate.description": "Template used to build the comment text. Supported placeholders: {path}, {directory}, {filename}, {workspaceFolder}, {workspaceName}.",
+  "configuration.applyMode.description": "How updates are applied: all (create/update/move existing comments) or missingOnly (insert only when no comment exists yet)."
 }

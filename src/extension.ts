@@ -16,6 +16,10 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
+import { buildHeaderContentFromTemplate } from './headerContent.js';
+
+type HeaderPosition = "header" | "footer";
+type ApplyMode = "all" | "missingOnly";
 
 /**
  * Interface para o dicionário de traduções.
@@ -31,6 +35,9 @@ interface TranslationDict {
     headerUpdated: string;
     headerAdded: string;
     editError: string;
+    updateAllStart: string;
+    updateAllDone: string;
+    updateAllCancelled: string;
     outputChannelName: string;
 }
 
@@ -50,6 +57,9 @@ class TranslationService {
             headerUpdated: "Cabeçalho atualizado em {0}",
             headerAdded: "Cabeçalho adicionado a {0}",
             editError: "Erro ao aplicar edição em {0}: {1}",
+            updateAllStart: "Atualizando cabeçalhos em todos os arquivos elegíveis...",
+            updateAllDone: "Atualização em lote concluída. Arquivos modificados: {0}",
+            updateAllCancelled: "Atualização em lote cancelada pelo usuário.",
             outputChannelName: "File Path Header"
         },
         'en': {
@@ -63,6 +73,9 @@ class TranslationService {
             headerUpdated: "Header updated in {0}",
             headerAdded: "Header added to {0}",
             editError: "Error applying edit to {0}: {1}",
+            updateAllStart: "Updating headers in all eligible files...",
+            updateAllDone: "Batch update completed. Modified files: {0}",
+            updateAllCancelled: "Batch update cancelled by user.",
             outputChannelName: "File Path Header"
         }
     } satisfies Record<string, TranslationDict>;
@@ -130,25 +143,33 @@ class HeaderController {
             () => {
                 const activeEditor: vscode.TextEditor | undefined = vscode.window.activeTextEditor;
                 if (activeEditor) {
-                    this.processDocument(activeEditor.document);
+                    void this.processDocument(activeEditor.document);
                 }
+            }
+        );
+
+        const updateAllCommand: vscode.Disposable = vscode.commands.registerCommand(
+            "filePathHeader.updateAllRelativePathComments",
+            async () => {
+                await this.updateAllHeaders();
             }
         );
 
         // Inscrição de eventos para monitorar a abertura e troca de documentos.
         context.subscriptions.push(
             addCommentCommand,
-            vscode.workspace.onDidOpenTextDocument((doc: vscode.TextDocument) => this.processDocument(doc)),
+            updateAllCommand,
+            vscode.workspace.onDidOpenTextDocument((doc: vscode.TextDocument) => { void this.processDocument(doc); }),
             vscode.window.onDidChangeActiveTextEditor((editor: vscode.TextEditor | undefined) => {
                 if (editor) {
-                    this.processDocument(editor.document);
+                    void this.processDocument(editor.document);
                 }
             })
         );
 
         // Executa no arquivo já aberto ao iniciar, se houver.
         if (vscode.window.activeTextEditor) {
-            this.processDocument(vscode.window.activeTextEditor.document);
+            void this.processDocument(vscode.window.activeTextEditor.document);
         }
 
         this.log(this.i18n.t('active'));
@@ -158,32 +179,28 @@ class HeaderController {
      * Processa um documento para decidir se deve adicionar/atualizar o cabeçalho.
      * @param document O documento sendo editado.
      */
-    private async processDocument(document: vscode.TextDocument): Promise<void> {
+    private async processDocument(document: vscode.TextDocument): Promise<boolean> {
         // Ignora documentos que não são arquivos reais (ex: output, debug console, git mesh)
         if (document.uri.scheme !== 'file') {
-            return;
+            return false;
         }
 
         const docKey: string = document.uri.toString();
         if (this.processingDocs.has(docKey)) {
-            return;
+            return false;
         }
         this.processingDocs.add(docKey);
 
-        this.log(this.i18n.t('checkingFile', document.fileName));
-
         const workspaceFolder: vscode.WorkspaceFolder | undefined = vscode.workspace.getWorkspaceFolder(document.uri);
         if (!workspaceFolder) {
-            this.log(this.i18n.t('noWorkspace', document.fileName));
             this.processingDocs.delete(docKey);
-            return;
+            return false;
         }
 
         // Verifica se o arquivo deve ser processado baseado nas configurações de 'includePaths'.
         if (!this.shouldProcessFile(document.fileName, workspaceFolder.uri.fsPath)) {
-            this.log(this.i18n.t('notInPaths', document.fileName));
             this.processingDocs.delete(docKey);
-            return;
+            return false;
         }
 
         const langId: string = document.languageId;
@@ -191,11 +208,11 @@ class HeaderController {
         const commentEnd: string = this.getCommentEnd(langId);
 
         if (commentStart === null) {
-            this.log(this.i18n.t('unsupportedType', langId));
             this.processingDocs.delete(docKey);
-            return;
+            return false;
         }
 
+        this.log(this.i18n.t('checkingFile', document.fileName));
         this.log(this.i18n.t('attempting', document.fileName));
 
         const config: vscode.WorkspaceConfiguration = vscode.workspace.getConfiguration("filePathHeader");
@@ -211,62 +228,221 @@ class HeaderController {
 
         // Calcula o caminho relativo e ajusta os separadores.
         let relativePath: string = path.relative(workspaceFolder.uri.fsPath, document.fileName);
+        let directoryPath: string = path.dirname(relativePath);
         if (separator !== path.sep) {
             relativePath = relativePath.split(path.sep).join(separator);
+            directoryPath = directoryPath.split(path.sep).join(separator);
         }
 
-        const headerText: string = `${commentStart}${relativePath}${commentEnd}`;
-
-        // Lógica de verificação sem forçar a abertura da aba.
-        const firstLine: vscode.TextLine = document.lineAt(0);
-        const secondLine: vscode.TextLine | null = document.lineCount > 1 ? document.lineAt(1) : null;
-        const headerRegex: RegExp = new RegExp(`^${this.escapeRegExp(commentStart)}.*`);
-
-        let editRange: vscode.Range | undefined;
-        let isUpdate: boolean = false;
-
-        if (headerRegex.test(firstLine.text)) {
-            if (firstLine.text !== headerText) {
-                editRange = firstLine.range;
-                isUpdate = true;
-            }
-        } else if (secondLine && headerRegex.test(secondLine.text)) {
-            if (secondLine.text !== headerText) {
-                editRange = secondLine.range;
-                isUpdate = true;
-            }
-        } else {
-            // Se não encontrou, preparamos para inserir na primeira linha.
-            editRange = new vscode.Range(0, 0, 0, 0);
-            isUpdate = false;
+        if (directoryPath === "." || directoryPath === path.sep) {
+            directoryPath = "";
         }
 
-        // Se nenhuma mudança for necessária, encerra aqui.
-        if (editRange === undefined) {
+        if (directoryPath.length > 0 && !directoryPath.endsWith(separator)) {
+            directoryPath += separator;
+        }
+
+        const headerContent: string = this.buildHeaderContent(relativePath, directoryPath, workspaceFolder);
+        const headerText: string = `${commentStart}${headerContent}${commentEnd}`;
+        const position: HeaderPosition = config.get<HeaderPosition>("position", "header");
+        const applyMode: ApplyMode = config.get<ApplyMode>("applyMode", "all");
+        const headerRegex: RegExp = new RegExp(`^${this.escapeRegExp(commentStart)}.*${this.escapeRegExp(commentEnd)}$`);
+
+        const topCandidateLines: number[] = [0, 1].filter((line: number) => line < document.lineCount);
+        const bottomCandidateLines: number[] = [
+            document.lineCount - 1,
+            document.lineCount - 2
+        ].filter((line: number) => line >= 0);
+
+        const topHeaderLine: number | undefined = this.findHeaderLine(document, topCandidateLines, headerRegex);
+        const bottomHeaderLine: number | undefined = this.findHeaderLine(document, bottomCandidateLines, headerRegex);
+        const hasExistingHeader: boolean = topHeaderLine !== undefined || bottomHeaderLine !== undefined;
+
+        if (applyMode === "missingOnly" && hasExistingHeader) {
             this.processingDocs.delete(docKey);
-            return;
+            return false;
         }
 
-        // Aplica a edição de forma silenciosa via WorkspaceEdit.
-        // Isso evita abrir o arquivo visualmente se ele estiver sendo aberto em background pelo VS Code.
         const workspaceEdit: vscode.WorkspaceEdit = new vscode.WorkspaceEdit();
-        if (isUpdate) {
-            workspaceEdit.replace(document.uri, editRange, headerText);
+        let changed: boolean = false;
+
+        if (position === "header") {
+            changed = this.upsertHeaderAtTop(document, workspaceEdit, headerText, topHeaderLine);
+            if (bottomHeaderLine !== undefined) {
+                workspaceEdit.delete(document.uri, this.getLineDeleteRange(document, bottomHeaderLine));
+                changed = true;
+            }
         } else {
-            workspaceEdit.insert(document.uri, new vscode.Position(0, 0), headerText + "\n");
+            changed = this.upsertHeaderAtBottom(document, workspaceEdit, headerText, bottomHeaderLine);
+            if (topHeaderLine !== undefined) {
+                workspaceEdit.delete(document.uri, this.getLineDeleteRange(document, topHeaderLine));
+                changed = true;
+            }
+        }
+
+        if (!changed) {
+            this.processingDocs.delete(docKey);
+            return false;
         }
 
         try {
             const success: boolean = await vscode.workspace.applyEdit(workspaceEdit);
             if (success) {
-                this.log(this.i18n.t(isUpdate ? 'headerUpdated' : 'headerAdded', document.fileName));
+                this.log(this.i18n.t((topHeaderLine !== undefined || bottomHeaderLine !== undefined) ? 'headerUpdated' : 'headerAdded', document.fileName));
+                return true;
             }
+            return false;
         } catch (error: unknown) {
             const errorMessage: string = error instanceof Error ? error.message : String(error);
             this.log(this.i18n.t('editError', document.fileName, errorMessage));
+            return false;
         } finally {
             this.processingDocs.delete(docKey);
         }
+    }
+
+    private async updateAllHeaders(): Promise<void> {
+        const workspaceFolders: readonly vscode.WorkspaceFolder[] | undefined = vscode.workspace.workspaceFolders;
+        if (!workspaceFolders || workspaceFolders.length === 0) {
+            return;
+        }
+
+        this.log(this.i18n.t('updateAllStart'));
+        let modifiedCount: number = 0;
+
+        await vscode.window.withProgress(
+            {
+                location: vscode.ProgressLocation.Notification,
+                title: "File Path Header",
+                cancellable: true
+            },
+            async (progress: vscode.Progress<{ message?: string; increment?: number }>, token: vscode.CancellationToken) => {
+                const uris: vscode.Uri[] = await this.collectEligibleUris(workspaceFolders);
+
+                for (let i: number = 0; i < uris.length; i++) {
+                    if (token.isCancellationRequested) {
+                        this.log(this.i18n.t('updateAllCancelled'));
+                        return;
+                    }
+
+                    progress.report({
+                        message: `${i + 1}/${uris.length}`,
+                        increment: uris.length > 0 ? (100 / uris.length) : 100
+                    });
+
+                    const document: vscode.TextDocument = await vscode.workspace.openTextDocument(uris[i]);
+                    if (await this.processDocument(document)) {
+                        modifiedCount++;
+                    }
+                }
+            }
+        );
+
+        this.log(this.i18n.t('updateAllDone', String(modifiedCount)));
+    }
+
+    private async collectEligibleUris(workspaceFolders: readonly vscode.WorkspaceFolder[]): Promise<vscode.Uri[]> {
+        const config: vscode.WorkspaceConfiguration = vscode.workspace.getConfiguration("filePathHeader");
+        const includePaths: string[] = config.get<string[]>("includePaths", ["src"]);
+        const uniqueMap: Map<string, vscode.Uri> = new Map<string, vscode.Uri>();
+
+        for (const workspaceFolder of workspaceFolders) {
+            for (const includePath of includePaths) {
+                const normalizedPath: string = includePath.replace(/\\/g, "/").replace(/^\.\/+/, "");
+                const pattern: string = normalizedPath.length > 0 ? `${normalizedPath}/**/*` : "**/*";
+                const uris: vscode.Uri[] = await vscode.workspace.findFiles(new vscode.RelativePattern(workspaceFolder, pattern));
+
+                for (const uri of uris) {
+                    uniqueMap.set(uri.toString(), uri);
+                }
+            }
+        }
+
+        return [...uniqueMap.values()];
+    }
+
+    private buildHeaderContent(
+        relativePath: string,
+        directoryPath: string,
+        workspaceFolder: vscode.WorkspaceFolder
+    ): string {
+        const config: vscode.WorkspaceConfiguration = vscode.workspace.getConfiguration("filePathHeader");
+        const template: string = config.get<string>("headerTemplate", "{path}");
+        const fileName: string = path.basename(relativePath);
+
+        return buildHeaderContentFromTemplate(template, {
+            relativePath,
+            fileName,
+            workspaceFolderPath: workspaceFolder.uri.fsPath,
+            workspaceName: workspaceFolder.name,
+            directory: directoryPath
+        });
+    }
+
+    private findHeaderLine(
+        document: vscode.TextDocument,
+        candidateLines: number[],
+        headerRegex: RegExp
+    ): number | undefined {
+        for (const line of candidateLines) {
+            if (headerRegex.test(document.lineAt(line).text)) {
+                return line;
+            }
+        }
+        return undefined;
+    }
+
+    private upsertHeaderAtTop(
+        document: vscode.TextDocument,
+        workspaceEdit: vscode.WorkspaceEdit,
+        headerText: string,
+        topHeaderLine: number | undefined
+    ): boolean {
+        if (topHeaderLine !== undefined) {
+            if (document.lineAt(topHeaderLine).text !== headerText) {
+                workspaceEdit.replace(document.uri, document.lineAt(topHeaderLine).range, headerText);
+                return true;
+            }
+            return false;
+        }
+
+        workspaceEdit.insert(document.uri, new vscode.Position(0, 0), headerText + "\n");
+        return true;
+    }
+
+    private upsertHeaderAtBottom(
+        document: vscode.TextDocument,
+        workspaceEdit: vscode.WorkspaceEdit,
+        headerText: string,
+        bottomHeaderLine: number | undefined
+    ): boolean {
+        if (bottomHeaderLine !== undefined) {
+            if (document.lineAt(bottomHeaderLine).text !== headerText) {
+                workspaceEdit.replace(document.uri, document.lineAt(bottomHeaderLine).range, headerText);
+                return true;
+            }
+            return false;
+        }
+
+        const insertText: string = document.getText().endsWith("\n") ? headerText : "\n" + headerText;
+        const endPosition: vscode.Position = document.lineAt(document.lineCount - 1).range.end;
+        workspaceEdit.insert(document.uri, endPosition, insertText);
+        return true;
+    }
+
+    private getLineDeleteRange(document: vscode.TextDocument, lineIndex: number): vscode.Range {
+        const line: vscode.TextLine = document.lineAt(lineIndex);
+
+        if (line.rangeIncludingLineBreak.end.isAfter(line.range.end)) {
+            return line.rangeIncludingLineBreak;
+        }
+
+        if (lineIndex > 0) {
+            const previousLineEnd: vscode.Position = document.lineAt(lineIndex - 1).range.end;
+            return new vscode.Range(previousLineEnd, line.range.end);
+        }
+
+        return line.range;
     }
 
     /**
